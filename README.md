@@ -1,2 +1,107 @@
 # calibre-web-next-mcp
-Rust MCP server for Calibre-Web-NextGen and Shelfmark (stdio &amp; Streamable HTTP)
+
+Rust [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server built with [`rmcp`](https://crates.io/crates/rmcp) for:
+
+1. **Calibre-Web-NextGen** (`new-usemame/Calibre-Web-NextGen`) — ebook catalog, reading state, ratings, shelves, metadata editing, conversions, and e-reader delivery.
+2. **Shelfmark** (`calibrain/shelfmark`) — external book/release search, download queue, history, and requests.
+
+Supports **dual transport**:
+- **`stdio`** — for local IDE and coding-agent integrations.
+- **`http` (Streamable HTTP)** — for Kubernetes / K3s deployments, with a `/healthz` probe endpoint and `/mcp` MCP endpoint.
+
+## Architecture
+
+```text
+MCP Client (IDE / Agent / Remote)
+   │
+   ├── stdio (local)
+   └── Streamable HTTP (/mcp + /healthz)
+           │
+           ▼
+   calibre-web-next-mcp (Rust / rmcp / axum / reqwest)
+           ├──▶ Calibre-Web-NextGen (/api/v1, /download, /cover, /opds)
+           └──▶ Shelfmark (/api/*)
+```
+
+See [docs/api-coverage.md](docs/api-coverage.md) for the complete upstream API audit, authentication details, and MCP tool roadmap (Issues #4–#8).
+
+## Configuration
+
+All flags can be passed via CLI arguments or environment variables:
+
+| CLI Flag | Env Var | Default | Description |
+| --- | --- | --- | --- |
+| `--transport` | `MCP_TRANSPORT` | `stdio` | Transport mode (`stdio` or `http`) |
+| `--http-bind` | `MCP_HTTP_BIND` | `0.0.0.0:8080` | Bind address for `http` mode |
+| `--http-bearer-token` | `MCP_HTTP_BEARER_TOKEN` | _(unset)_ | Optional bearer token for `/mcp` in `http` mode |
+| `--cwng-url` | `CWNG_URL` | `http://calibre-web-automated.calibre.svc.cluster.local:8083` | Calibre-Web-NextGen base URL |
+| `--cwng-username` | `CWNG_USERNAME` | _(unset)_ | Calibre-Web-NextGen username |
+| `--cwng-password` | `CWNG_PASSWORD` | _(unset)_ | Calibre-Web-NextGen password or app password |
+| `--shelfmark-url` | `SHELFMARK_URL` | `http://calibre-book-downloader.calibre.svc.cluster.local:8084` | Shelfmark base URL |
+| `--shelfmark-api-key` | `SHELFMARK_API_KEY` | _(unset)_ | Shelfmark API key (`Authorization: Bearer` / `X-Api-Key`) |
+| `--shelfmark-username` | `SHELFMARK_USERNAME` | _(unset)_ | Optional Shelfmark username (session fallback) |
+| `--shelfmark-password` | `SHELFMARK_PASSWORD` | _(unset)_ | Optional Shelfmark password (session fallback) |
+| — | `RUST_LOG` | `info` | Tracing filter (logs always go to `stderr`) |
+
+## Local `stdio` Usage
+
+Build the binary and point your MCP client at it:
+
+```bash
+cargo build --release
+```
+
+Example MCP client configuration:
+
+```json
+{
+  "mcpServers": {
+    "calibre-web-next": {
+      "command": "/path/to/calibre-web-next-mcp",
+      "args": ["--transport", "stdio"],
+      "env": {
+        "CWNG_URL": "http://localhost:8083",
+        "CWNG_USERNAME": "admin",
+        "CWNG_PASSWORD": "changeme",
+        "SHELFMARK_URL": "http://localhost:8084",
+        "SHELFMARK_API_KEY": "your-shelfmark-api-key"
+      }
+    }
+  }
+}
+```
+
+## Streamable HTTP Usage
+
+```bash
+MCP_TRANSPORT=http MCP_HTTP_BIND=127.0.0.1:8080 cargo run
+# Health check:
+curl -s http://127.0.0.1:8080/healthz
+```
+
+## Development
+
+With [devenv](https://devenv.sh/) (recommended):
+
+```bash
+devenv --no-tui shell -- cargo test
+devenv --no-tui test
+```
+
+Or directly with a local Rust 1.88+ toolchain:
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+## Container Build
+
+```bash
+docker build -t calibre-web-next-mcp:local .
+docker run --rm -p 8080:8080 \
+  -e CWNG_URL=http://host.docker.internal:8083 \
+  -e SHELFMARK_URL=http://host.docker.internal:8084 \
+  calibre-web-next-mcp:local
+```

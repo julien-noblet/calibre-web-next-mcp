@@ -1,0 +1,8 @@
+/target
+.devenv*
+.direnv
+.pre-commit-config.yaml
+devenv.local.nix
+*.swp
+*.swo
+.DS_Store
