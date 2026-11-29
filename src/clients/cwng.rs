@@ -205,6 +205,21 @@ impl CwngClient {
         parse_json(resp).await
     }
 
+    /// Performs a `POST` request with a JSON body, returning parsed JSON if the upstream
+    /// responds with JSON, or a structured `{"ok": true, ...}` payload for `204 No Content`
+    /// or HTML redirect responses (such as CWNG legacy `/magicshelf/*` routes).
+    pub async fn post_json_or_ok<B: Serialize + ?Sized>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<serde_json::Value, ClientError> {
+        let url = join_path(&self.inner.base_url, path);
+        let resp = self
+            .send_with_retry(Method::POST, |client| client.post(&url).json(body))
+            .await?;
+        parse_json_or_ok(resp).await
+    }
+
     /// Performs a `POST` request without a body and deserializes the JSON response.
     pub async fn post_empty<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
         let url = join_path(&self.inner.base_url, path);
@@ -212,6 +227,16 @@ impl CwngClient {
             .send_with_retry(Method::POST, |client| client.post(&url))
             .await?;
         parse_json(resp).await
+    }
+
+    /// Performs a `POST` request without a body, tolerating empty `204 No Content` or
+    /// non-JSON redirect responses (e.g., shelf/magic-shelf delete routes).
+    pub async fn post_empty_or_ok(&self, path: &str) -> Result<serde_json::Value, ClientError> {
+        let url = join_path(&self.inner.base_url, path);
+        let resp = self
+            .send_with_retry(Method::POST, |client| client.post(&url))
+            .await?;
+        parse_json_or_ok(resp).await
     }
 
     /// Performs a `POST` request expecting no response body (e.g., `204 No Content`).
@@ -250,6 +275,16 @@ impl CwngClient {
         self.send_with_retry(Method::DELETE, |client| client.delete(&url))
             .await?;
         Ok(())
+    }
+
+    /// Performs a `DELETE` request, returning parsed JSON if present or `{"ok": true}` on
+    /// `204 No Content` / empty body.
+    pub async fn delete_or_ok(&self, path: &str) -> Result<serde_json::Value, ClientError> {
+        let url = join_path(&self.inner.base_url, path);
+        let resp = self
+            .send_with_retry(Method::DELETE, |client| client.delete(&url))
+            .await?;
+        parse_json_or_ok(resp).await
     }
 
     /// Performs a `POST` request with `application/x-www-form-urlencoded` body.
@@ -584,4 +619,37 @@ async fn parse_json<T: DeserializeOwned>(resp: Response) -> Result<T, ClientErro
         service: SERVICE_NAME,
         source,
     })
+}
+
+async fn parse_json_or_ok(resp: Response) -> Result<serde_json::Value, ClientError> {
+    let status = resp.status();
+    let final_url = resp.url().to_string();
+    let is_json_ct = resp
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.to_ascii_lowercase().contains("json"));
+
+    let bytes = resp.bytes().await?;
+    let trimmed = bytes.trim_ascii();
+    if status == StatusCode::NO_CONTENT || trimmed.is_empty() {
+        return Ok(serde_json::json!({
+            "ok": true,
+            "status": status.as_u16(),
+        }));
+    }
+
+    if is_json_ct || trimmed.starts_with(b"{") || trimmed.starts_with(b"[") {
+        return serde_json::from_slice(trimmed).map_err(|source| ClientError::Deserialize {
+            service: SERVICE_NAME,
+            source,
+        });
+    }
+
+    // Legacy routes (e.g., /magicshelf/*) may return 302 -> 200 HTML on success.
+    Ok(serde_json::json!({
+        "ok": true,
+        "status": status.as_u16(),
+        "url": final_url,
+    }))
 }

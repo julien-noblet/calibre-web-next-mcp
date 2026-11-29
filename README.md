@@ -25,6 +25,33 @@ MCP Client (IDE / Agent / Remote)
 
 See [docs/api-coverage.md](docs/api-coverage.md) for the complete upstream API audit, authentication details, and MCP tool roadmap (Issues #4–#8).
 
+## Available MCP Tools
+
+### Server Health
+- `ping` — Fast liveness check and configured service URLs.
+- `health` — Live connectivity and authentication check against configured CWNG and Shelfmark instances.
+
+### Calibre-Web-NextGen — Catalog, Search & Browse (Issue #4)
+- `cwng_list_books` — List, search, sort (`new`, `abc`, `ratingdesc`, …), and filter books (author, series, tag, tag path, publisher, language, rating, format, `discover`, `hot`, `unread`, `in_progress`, `favorites`, `archived`).
+- `cwng_advanced_search` — Multi-criteria advanced book search (title, author, series, publisher, include/exclude tags & languages, rating range, publication dates, reading status, comments, custom columns).
+- `cwng_get_search_options` — Available tags, languages, formats, and custom columns for advanced search.
+- `cwng_get_book` — Full book details and metadata by ID.
+- `cwng_get_book_cover` — Fetch book cover image as MCP image content (`sm`, `md`, `lg`, `og`).
+- `cwng_list_authors`, `cwng_list_series`, `cwng_list_publishers` — Browse taxonomy entities with search, pagination, and minimum count filtering.
+- `cwng_list_tags` — List flat tags/categories or the hierarchical tag tree (`hierarchical=true`).
+- `cwng_list_languages`, `cwng_list_formats` — List languages and ebook formats with book counts.
+- `cwng_list_ratings` — List household or personal (`personal=true`) rating buckets.
+- `cwng_list_global_library` — Browse the global library with personal-library membership flags.
+
+### Calibre-Web-NextGen — Reading Status, Ratings, Archiving & Shelves (Issue #5)
+- `cwng_set_read_status` — Set reading status (`unread`, `in_progress`, `finished`, `did_not_finish`, `on_hold`).
+- `cwng_get_book_rating`, `cwng_set_book_rating` — Get, set (`0`–`10` half-stars × 2), or clear personal book ratings.
+- `cwng_get_book_review`, `cwng_set_book_review` — Get, set, or delete personal book reviews.
+- `cwng_toggle_archived`, `cwng_toggle_favorite`, `cwng_set_hidden` — Archive/unarchive, favorite/unfavorite, or hide/unhide books.
+- `cwng_list_shelves`, `cwng_get_shelf`, `cwng_create_shelf`, `cwng_update_shelf`, `cwng_delete_shelf` — Full shelf CRUD.
+- `cwng_get_book_shelves`, `cwng_add_book_to_shelf`, `cwng_remove_book_from_shelf` — Inspect and manage book membership on shelves.
+- `cwng_list_magic_shelves`, `cwng_get_magic_shelf`, `cwng_get_magic_shelf_schema`, `cwng_create_magic_shelf`, `cwng_update_magic_shelf`, `cwng_delete_magic_shelf` — Smart (magic) shelf browsing, rule schema, and CRUD.
+
 ## Configuration
 
 All flags can be passed via CLI arguments or environment variables:
