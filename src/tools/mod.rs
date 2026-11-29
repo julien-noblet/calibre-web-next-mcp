@@ -1,4 +1,7 @@
+pub mod cwng_admin;
 pub mod cwng_catalog;
+pub mod cwng_files;
+pub mod cwng_metadata;
 pub mod cwng_organization;
 pub mod shelfmark;
 
@@ -31,6 +34,60 @@ pub(crate) fn into_tool_result(res: Result<Value, ClientError>) -> CallToolResul
         Ok(val) => json_result(&val),
         Err(err) => client_error_result(err),
     }
+}
+
+/// Validates a single URL path segment (non-empty, no slashes, query/fragment delimiters, or `..`).
+pub(crate) fn validate_path_segment<'a>(
+    name: &str,
+    value: &'a str,
+) -> Result<&'a str, CallToolResult> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err(validation_error_result(format!("{name} must not be empty")));
+    }
+    if trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('?')
+        || trimmed.contains('#')
+        || trimmed.contains("..")
+    {
+        return Err(validation_error_result(format!(
+            "invalid {name} `{trimmed}`: must be a single path segment without `/`, `\\`, `?`, `#`, or `..`"
+        )));
+    }
+    Ok(trimmed)
+}
+
+/// Validates a relative URL subpath (non-empty after trimming leading `/`, no `..`, `\`, `?`, or `#`).
+pub(crate) fn validate_subpath(name: &str, value: &str) -> Result<String, CallToolResult> {
+    let trimmed = value.trim().trim_start_matches('/');
+    if trimmed.is_empty() {
+        return Err(validation_error_result(format!("{name} must not be empty")));
+    }
+    if trimmed.contains('\\')
+        || trimmed.contains('?')
+        || trimmed.contains('#')
+        || trimmed.split('/').any(|seg| seg.is_empty() || seg == "..")
+    {
+        return Err(validation_error_result(format!(
+            "invalid {name} `{value}`: must be a clean relative path without `..`, `\\`, `?`, or `#`"
+        )));
+    }
+    Ok(trimmed.to_owned())
+}
+
+/// Reads a local file off the async runtime using `spawn_blocking`.
+pub(crate) async fn read_local_file(path: String) -> Result<Vec<u8>, std::io::Error> {
+    tokio::task::spawn_blocking(move || std::fs::read(&path))
+        .await
+        .map_err(std::io::Error::other)?
+}
+
+/// Writes bytes to a local file off the async runtime using `spawn_blocking`.
+pub(crate) async fn write_local_file(path: String, bytes: Vec<u8>) -> Result<(), std::io::Error> {
+    tokio::task::spawn_blocking(move || std::fs::write(&path, &bytes))
+        .await
+        .map_err(std::io::Error::other)?
 }
 
 #[cfg(test)]
@@ -90,6 +147,102 @@ mod tests {
         assert_eq!(org_names, expected_org);
 
         for tool in catalog_tools.iter().chain(org_tools.iter()) {
+            assert!(
+                tool.description
+                    .as_deref()
+                    .is_some_and(|d| !d.trim().is_empty()),
+                "tool {} must have a non-empty description",
+                tool.name
+            );
+        }
+    }
+
+    #[test]
+    fn all_m3_cwng_tools_are_registered_with_descriptions() {
+        let metadata_tools = CalibreMcpServer::cwng_metadata_router().list_all();
+        let files_tools = CalibreMcpServer::cwng_files_router().list_all();
+        let admin_tools = CalibreMcpServer::cwng_admin_router().list_all();
+
+        let metadata_names: BTreeSet<_> = metadata_tools.iter().map(|t| t.name.as_ref()).collect();
+        let expected_metadata = BTreeSet::from([
+            "cwng_get_book_metadata",
+            "cwng_update_book_metadata",
+            "cwng_metadata_typeahead",
+            "cwng_extract_isbn_candidates",
+            "cwng_list_metadata_providers",
+            "cwng_search_external_metadata",
+            "cwng_set_book_cover",
+            "cwng_convert_book",
+            "cwng_delete_book",
+            "cwng_delete_book_format",
+            "cwng_send_to_ereader",
+            "cwng_list_send_recipients",
+            "cwng_queue_device_delivery",
+            "cwng_rename_tag",
+            "cwng_delete_tag",
+        ]);
+        assert_eq!(metadata_names, expected_metadata);
+
+        let files_names: BTreeSet<_> = files_tools.iter().map(|t| t.name.as_ref()).collect();
+        let expected_files = BTreeSet::from([
+            "cwng_upload_book",
+            "cwng_add_book_format",
+            "cwng_download_book",
+            "cwng_export_books",
+            "cwng_list_annotations",
+            "cwng_export_annotations",
+            "cwng_create_annotation",
+            "cwng_update_annotation",
+            "cwng_delete_annotation",
+            "cwng_list_annotation_devices",
+            "cwng_list_custom_columns",
+            "cwng_get_custom_column_tree",
+            "cwng_list_custom_column_books",
+            "cwng_stop_reading",
+            "cwng_clear_reading_position",
+            "cwng_get_reading_sources",
+            "cwng_get_book_bookmark",
+            "cwng_set_book_bookmark",
+            "cwng_my_library_membership",
+            "cwng_batch_my_library",
+            "cwng_list_shelf_available_books",
+            "cwng_reorder_shelf",
+            "cwng_add_series_to_shelf",
+            "cwng_set_magic_shelf_kobo_sync",
+            "cwng_set_magic_shelf_visibility",
+            "cwng_duplicate_magic_shelf",
+            "cwng_preview_magic_shelf",
+        ]);
+        assert_eq!(files_names, expected_files);
+
+        let admin_names: BTreeSet<_> = admin_tools.iter().map(|t| t.name.as_ref()).collect();
+        let expected_admin = BTreeSet::from([
+            "cwng_list_tasks",
+            "cwng_cancel_task",
+            "cwng_get_library_stats",
+            "cwng_list_duplicates",
+            "cwng_trigger_duplicate_scan",
+            "cwng_list_notices",
+            "cwng_dismiss_notice",
+            "cwng_list_scheduled_jobs",
+            "cwng_export_cwa_stats_csv",
+            "cwng_get_current_user",
+            "cwng_get_auth_config",
+            "cwng_get_account",
+            "cwng_update_account",
+            "cwng_manage_kobo_sync_token",
+            "cwng_koreader_devices",
+            "cwng_device_sleep_screen",
+            "cwng_admin_list_users",
+            "cwng_admin_request",
+        ]);
+        assert_eq!(admin_names, expected_admin);
+
+        for tool in metadata_tools
+            .iter()
+            .chain(files_tools.iter())
+            .chain(admin_tools.iter())
+        {
             assert!(
                 tool.description
                     .as_deref()

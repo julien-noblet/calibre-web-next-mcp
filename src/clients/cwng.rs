@@ -260,6 +260,121 @@ impl CwngClient {
         parse_json(resp).await
     }
 
+    /// Performs a `PUT` request with a JSON body, returning parsed JSON or `{"ok": true}` on
+    /// `204 No Content` / empty body.
+    pub async fn put_json_or_ok<B: Serialize + ?Sized>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<serde_json::Value, ClientError> {
+        let url = join_path(&self.inner.base_url, path);
+        let resp = self
+            .send_with_retry(Method::PUT, |client| client.put(&url).json(body))
+            .await?;
+        parse_json_or_ok(resp).await
+    }
+
+    /// Performs a `PUT` request without a body, returning parsed JSON or `{"ok": true}` on
+    /// `204 No Content` / empty body.
+    pub async fn put_empty_or_ok(&self, path: &str) -> Result<serde_json::Value, ClientError> {
+        let url = join_path(&self.inner.base_url, path);
+        let resp = self
+            .send_with_retry(Method::PUT, |client| client.put(&url))
+            .await?;
+        parse_json_or_ok(resp).await
+    }
+
+    /// Performs a `PATCH` request with a JSON body and deserializes the JSON response.
+    pub async fn patch_json<B: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T, ClientError> {
+        let url = join_path(&self.inner.base_url, path);
+        let resp = self
+            .send_with_retry(Method::PATCH, |client| client.patch(&url).json(body))
+            .await?;
+        parse_json(resp).await
+    }
+
+    /// Performs a `PATCH` request with a JSON body, returning parsed JSON or `{"ok": true}` on
+    /// `204 No Content` / empty body.
+    pub async fn patch_json_or_ok<B: Serialize + ?Sized>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<serde_json::Value, ClientError> {
+        let url = join_path(&self.inner.base_url, path);
+        let resp = self
+            .send_with_retry(Method::PATCH, |client| client.patch(&url).json(body))
+            .await?;
+        parse_json_or_ok(resp).await
+    }
+
+    /// Performs a generic HTTP request with optional query parameters and optional JSON body,
+    /// returning parsed JSON or `{"ok": true}` on empty / `204 No Content` responses.
+    pub async fn request_json_or_ok(
+        &self,
+        method: Method,
+        path: &str,
+        query: Option<&serde_json::Map<String, serde_json::Value>>,
+        body: Option<&serde_json::Value>,
+    ) -> Result<serde_json::Value, ClientError> {
+        let url = join_path(&self.inner.base_url, path);
+        let resp = self
+            .send_with_retry(method.clone(), |client| {
+                let mut req = client.request(method.clone(), &url);
+                if let Some(q) = query {
+                    req = req.query(q);
+                }
+                if let Some(b) = body {
+                    req = req.json(b);
+                }
+                req
+            })
+            .await?;
+        parse_json_or_ok(resp).await
+    }
+
+    /// Performs a `POST` request with a JSON body and returns raw downloaded bytes plus
+    /// the optional `X-Export-Count` header (used by `POST /api/v1/books/export`).
+    pub async fn post_json_download<B: Serialize + ?Sized>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<(DownloadedFile, Option<String>), ClientError> {
+        let url = join_path(&self.inner.base_url, path);
+        let resp = self
+            .send_with_retry(Method::POST, |client| client.post(&url).json(body))
+            .await?;
+
+        let content_type = resp
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let filename = resp
+            .headers()
+            .get(CONTENT_DISPOSITION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(parse_content_disposition_filename);
+        let export_count = resp
+            .headers()
+            .get("X-Export-Count")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let bytes = resp.bytes().await?;
+
+        Ok((
+            DownloadedFile {
+                bytes,
+                content_type,
+                filename,
+            },
+            export_count,
+        ))
+    }
+
     /// Performs a `DELETE` request and deserializes the JSON response.
     pub async fn delete_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
         let url = join_path(&self.inner.base_url, path);
