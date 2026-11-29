@@ -1,3 +1,6 @@
+use std::sync::Arc;
+use std::time::Duration;
+
 use rmcp::{
     ServerHandler,
     handler::server::router::tool::ToolRouter,
@@ -6,6 +9,9 @@ use rmcp::{
 };
 use serde::Serialize;
 
+use crate::auth::{
+    ClientCache, CwngRequestAuth, RequestAuth, current_request_auth, with_request_auth,
+};
 use crate::clients::{
     ClientError, CwngClient, CwngConfig, CwngHealthStatus, ShelfmarkClient, ShelfmarkConfig,
     ShelfmarkHealthStatus,
@@ -48,6 +54,8 @@ pub struct LiveHealthResponse {
 pub struct CalibreMcpServer {
     cwng: Option<CwngClient>,
     shelfmark: Option<ShelfmarkClient>,
+    http_timeout: Duration,
+    client_cache: Arc<ClientCache>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -86,15 +94,25 @@ impl CalibreMcpServer {
             None => None,
         };
 
-        Ok(Self::from_clients(cwng, shelfmark))
+        Ok(Self::from_clients_with_timeout(cwng, shelfmark, timeout))
     }
 
     /// Creates a server directly from optional pre-built clients.
     #[must_use]
     pub fn from_clients(cwng: Option<CwngClient>, shelfmark: Option<ShelfmarkClient>) -> Self {
+        Self::from_clients_with_timeout(cwng, shelfmark, Duration::from_secs(30))
+    }
+
+    fn from_clients_with_timeout(
+        cwng: Option<CwngClient>,
+        shelfmark: Option<ShelfmarkClient>,
+        http_timeout: Duration,
+    ) -> Self {
         Self {
             cwng,
             shelfmark,
+            http_timeout,
+            client_cache: Arc::new(ClientCache::default()),
             tool_router: Self::tool_router()
                 + Self::cwng_catalog_router()
                 + Self::cwng_organization_router()
@@ -111,20 +129,58 @@ impl CalibreMcpServer {
         self.tool_router.list_all()
     }
 
-    /// Returns the configured Calibre-Web-NextGen client, or a clear [`ClientError::NotConfigured`].
-    pub fn cwng(&self) -> Result<&CwngClient, ClientError> {
-        self.cwng.as_ref().ok_or(ClientError::NotConfigured {
+    /// Returns the effective Calibre-Web-NextGen client for the current request, or
+    /// [`ClientError::NotConfigured`] if `CWNG_URL` is unset.
+    ///
+    /// When the incoming HTTP request carries `X-CWNG-Username` / `X-CWNG-Password` headers,
+    /// returns an isolated per-user client from the session cache; otherwise falls back to
+    /// the server's default client.
+    pub fn cwng(&self) -> Result<CwngClient, ClientError> {
+        let default_client = self.cwng.as_ref().ok_or(ClientError::NotConfigured {
             service: "Calibre-Web-NextGen",
             env_var: "CWNG_URL",
-        })
+        })?;
+
+        match current_request_auth().cwng {
+            Some(CwngRequestAuth::Complete {
+                username,
+                password,
+                use_basic_auth,
+            }) => self.client_cache.get_or_create_cwng(
+                default_client.base_url(),
+                &username,
+                &password,
+                use_basic_auth,
+                self.http_timeout,
+            ),
+            Some(CwngRequestAuth::Incomplete { message }) => Err(ClientError::Auth {
+                service: "Calibre-Web-NextGen",
+                message: message.to_owned(),
+            }),
+            None => Ok(default_client.clone()),
+        }
     }
 
-    /// Returns the configured Shelfmark client, or a clear [`ClientError::NotConfigured`].
-    pub fn shelfmark(&self) -> Result<&ShelfmarkClient, ClientError> {
-        self.shelfmark.as_ref().ok_or(ClientError::NotConfigured {
+    /// Returns the effective Shelfmark client for the current request, or
+    /// [`ClientError::NotConfigured`] if `SHELFMARK_URL` is unset.
+    ///
+    /// When the incoming HTTP request carries `X-Shelfmark-Api-Key` or
+    /// `X-Shelfmark-Username` / `X-Shelfmark-Password` headers, returns an isolated per-user
+    /// client from the session cache; otherwise falls back to the server's default client.
+    pub fn shelfmark(&self) -> Result<ShelfmarkClient, ClientError> {
+        let default_client = self.shelfmark.as_ref().ok_or(ClientError::NotConfigured {
             service: "Shelfmark",
             env_var: "SHELFMARK_URL",
-        })
+        })?;
+
+        match current_request_auth().shelfmark {
+            Some(auth) => self.client_cache.get_or_create_shelfmark(
+                default_client.base_url(),
+                &auth,
+                self.http_timeout,
+            ),
+            None => Ok(default_client.clone()),
+        }
     }
 
     /// Returns a fast liveness snapshot of the server and configured upstream endpoints.
@@ -141,29 +197,36 @@ impl CalibreMcpServer {
         }
     }
 
-    /// Performs live connectivity and authentication checks against configured upstreams.
+    /// Performs live connectivity and authentication checks against configured upstreams
+    /// using the effective (per-request header or default) credentials.
     pub async fn live_health(&self) -> LiveHealthResponse {
         let cwng_fut = async {
-            match &self.cwng {
-                Some(client) => match client.health_check().await {
+            match self.cwng() {
+                Ok(client) => match client.health_check().await {
                     Ok(details) => ServiceCheck::Ok { details },
                     Err(err) => ServiceCheck::Error {
                         error: err.to_string(),
                     },
                 },
-                None => ServiceCheck::NotConfigured,
+                Err(ClientError::NotConfigured { .. }) => ServiceCheck::NotConfigured,
+                Err(err) => ServiceCheck::Error {
+                    error: err.to_string(),
+                },
             }
         };
 
         let shelfmark_fut = async {
-            match &self.shelfmark {
-                Some(client) => match client.health_check().await {
+            match self.shelfmark() {
+                Ok(client) => match client.health_check().await {
                     Ok(details) => ServiceCheck::Ok { details },
                     Err(err) => ServiceCheck::Error {
                         error: err.to_string(),
                     },
                 },
-                None => ServiceCheck::NotConfigured,
+                Err(ClientError::NotConfigured { .. }) => ServiceCheck::NotConfigured,
+                Err(err) => ServiceCheck::Error {
+                    error: err.to_string(),
+                },
             }
         };
 
@@ -200,6 +263,20 @@ impl CalibreMcpServer {
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for CalibreMcpServer {
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
+        let auth = context
+            .extensions
+            .get::<axum::http::request::Parts>()
+            .map(|parts| RequestAuth::from_headers(&parts.headers))
+            .unwrap_or_default();
+        let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+        with_request_auth(auth, self.tool_router.call(tcc)).await
+    }
+
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new(

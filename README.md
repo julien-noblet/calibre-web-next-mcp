@@ -141,7 +141,7 @@ MCP_TRANSPORT=http MCP_HTTP_BIND=127.0.0.1:8080 MCP_AUTH_TOKEN=dev-secret cargo 
 curl -s http://127.0.0.1:8080/healthz
 ```
 
-Example remote Streamable HTTP client configuration (Antigravity / generic HTTP MCP client):
+Example remote Streamable HTTP client configuration (Antigravity / generic HTTP MCP client) — the server pod only needs `CWNG_URL` and `SHELFMARK_URL`, while each user's LLM harness supplies their own credentials via HTTP headers (kept invisible to the LLM and cached strictly per user):
 
 ```json
 {
@@ -149,12 +149,19 @@ Example remote Streamable HTTP client configuration (Antigravity / generic HTTP 
     "calibre-web-next": {
       "serverUrl": "https://calibre-mcp.example.com/mcp",
       "headers": {
-        "Authorization": "Bearer replace-with-strong-random-token"
+        "Authorization": "Bearer replace-with-strong-random-token",
+        "X-CWNG-Username": "alice",
+        "X-CWNG-Password": "your-cwng-password",
+        "X-Shelfmark-Api-Key": "your-shelfmark-api-key"
       }
     }
   }
 }
 ```
+
+Supported per-request HTTP auth headers (all optional; fall back to server env vars only when no headers for that service are sent):
+- `X-CWNG-Username` + `X-CWNG-Password` (and optional `X-CWNG-Basic-Auth: true`)
+- `X-Shelfmark-Api-Key` (or `X-Shelfmark-Username` + `X-Shelfmark-Password`)
 
 For K3s deployment in the `calibre` namespace (`calibre-web-automated:8083` + `calibre-book-downloader:8084`), ready-to-adapt Kustomize manifests live in [`deploy/k3s/`](deploy/k3s/) and the full guide (SealedSecrets / ExternalSecrets / SOPS / Ingress / client examples) is in [docs/k3s-deployment.md](docs/k3s-deployment.md).
 

@@ -50,6 +50,7 @@ spec:
                 secretKeyRef:
                   name: calibre-web-next-mcp-secret
                   key: MCP_AUTH_TOKEN
+                  optional: true
             - name: CWNG_USERNAME
               valueFrom:
                 secretKeyRef:

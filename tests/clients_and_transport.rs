@@ -16,6 +16,10 @@ use tokio::sync::RwLock;
 use tower::ServiceExt as _;
 
 use calibre_web_next_mcp::{
+    auth::{
+        HEADER_CWNG_PASSWORD, HEADER_CWNG_USERNAME, HEADER_SHELFMARK_API_KEY, RequestAuth,
+        with_request_auth,
+    },
     clients::{ClientError, CwngClient, CwngConfig, ShelfmarkClient, ShelfmarkConfig},
     config::Config,
     server::CalibreMcpServer,
@@ -699,4 +703,327 @@ async fn http_transport_healthz_and_bearer_auth_enforcement() {
         "expected 2xx on open /mcp, got {open_status}: {}",
         String::from_utf8_lossy(&open_body)
     );
+}
+
+fn extract_sse_json(body: &[u8]) -> Value {
+    let text = String::from_utf8_lossy(body);
+    if let Ok(v) = serde_json::from_str::<Value>(text.trim()) {
+        return v;
+    }
+    for line in text.lines() {
+        if let Some(data) = line.strip_prefix("data:") {
+            let trimmed = data.trim();
+            if !trimmed.is_empty()
+                && let Ok(v) = serde_json::from_str::<Value>(trimmed)
+            {
+                return v;
+            }
+        }
+    }
+    panic!("failed to extract JSON-RPC payload from response: {text}");
+}
+
+async fn mcp_http_call_tool(
+    app: &Router,
+    tool_name: &str,
+    extra_headers: &[(&str, &str)],
+) -> Value {
+    // 1. Initialize session
+    let init_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header(header::HOST, "localhost:8080")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::ACCEPT, "application/json, text/event-stream")
+                .body(Body::from(
+                    r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"0.1"}}}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(init_resp.status().is_success());
+    let session_id = init_resp
+        .headers()
+        .get("mcp-session-id")
+        .expect("mcp-session-id header")
+        .to_str()
+        .unwrap()
+        .to_owned();
+
+    // 2. Send notifications/initialized
+    let notif_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header(header::HOST, "localhost:8080")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::ACCEPT, "application/json, text/event-stream")
+                .header("mcp-session-id", &session_id)
+                .body(Body::from(
+                    r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(notif_resp.status().is_success());
+
+    // 3. Call tool with caller-provided auth headers
+    let mut req_builder = Request::builder()
+        .method("POST")
+        .uri("/mcp")
+        .header(header::HOST, "localhost:8080")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT, "application/json, text/event-stream")
+        .header("mcp-session-id", &session_id);
+    for (k, v) in extra_headers {
+        req_builder = req_builder.header(*k, *v);
+    }
+
+    let body = serde_json::to_string(&json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {
+            "name": tool_name,
+            "arguments": {}
+        }
+    }))
+    .unwrap();
+
+    let call_resp = app
+        .clone()
+        .oneshot(req_builder.body(Body::from(body)).unwrap())
+        .await
+        .unwrap();
+    assert!(
+        call_resp.status().is_success(),
+        "expected 2xx from tools/call, got {}",
+        call_resp.status()
+    );
+    let raw = axum::body::to_bytes(call_resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    extract_sse_json(&raw)
+}
+
+#[tokio::test]
+async fn http_per_user_headers_isolate_sessions_and_prevent_cross_user_leaks() {
+    let cwng_logins = Arc::new(AtomicUsize::new(0));
+    let cwng_logins_clone = cwng_logins.clone();
+
+    // Multi-user CWNG mock: issues distinct session cookies per user and rejects wrong passwords.
+    let cwng_app = Router::new()
+        .route(
+            "/api/v1/health",
+            get(|| async { Json(json!({"status": "ok", "api": "v1"})) }),
+        )
+        .route(
+            "/api/v1/auth/csrf",
+            get(|| async {
+                let mut headers = HeaderMap::new();
+                headers.insert(
+                    header::SET_COOKIE,
+                    HeaderValue::from_static("session=pre-auth; Path=/"),
+                );
+                (headers, Json(json!({"csrf_token": "csrf-init"})))
+            }),
+        )
+        .route(
+            "/api/v1/auth/login",
+            post(move |Json(body): Json<Value>| {
+                let logins = cwng_logins_clone.clone();
+                async move {
+                    logins.fetch_add(1, Ordering::SeqCst);
+                    let user = body["username"].as_str().unwrap_or("");
+                    let pass = body["password"].as_str().unwrap_or("");
+                    match (user, pass) {
+                        ("alice", "alice-pw") => {
+                            let mut h = HeaderMap::new();
+                            h.insert(
+                                header::SET_COOKIE,
+                                HeaderValue::from_static("session=sess-alice; Path=/"),
+                            );
+                            (StatusCode::OK, h, Json(json!({"csrf_token": "csrf-alice"})))
+                        }
+                        ("bob", "bob-pw") => {
+                            let mut h = HeaderMap::new();
+                            h.insert(
+                                header::SET_COOKIE,
+                                HeaderValue::from_static("session=sess-bob; Path=/"),
+                            );
+                            (StatusCode::OK, h, Json(json!({"csrf_token": "csrf-bob"})))
+                        }
+                        _ => (
+                            StatusCode::UNAUTHORIZED,
+                            HeaderMap::new(),
+                            Json(json!({"error": "invalid credentials"})),
+                        ),
+                    }
+                }
+            }),
+        )
+        .route(
+            "/api/v1/auth/me",
+            get(|headers: HeaderMap| async move {
+                let cookie = headers
+                    .get(header::COOKIE)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("");
+                if cookie.contains("session=sess-alice") {
+                    (StatusCode::OK, Json(json!({"username": "alice"})))
+                } else if cookie.contains("session=sess-bob") {
+                    (StatusCode::OK, Json(json!({"username": "bob"})))
+                } else {
+                    (
+                        StatusCode::UNAUTHORIZED,
+                        Json(json!({"error": "unauthenticated"})),
+                    )
+                }
+            }),
+        );
+
+    // Multi-user Shelfmark mock: accepts distinct API keys per user.
+    let sm_app = Router::new().route(
+        "/api/status",
+        get(|headers: HeaderMap| async move {
+            match headers.get("x-api-key").and_then(|v| v.to_str().ok()) {
+                Some("alice-sm-key") => (StatusCode::OK, Json(json!({"queued": {"a1": {}}}))),
+                Some("bob-sm-key") => (
+                    StatusCode::OK,
+                    Json(json!({"queued": {"b1": {}, "b2": {}}})),
+                ),
+                _ => (StatusCode::UNAUTHORIZED, Json(json!({"error": "bad key"}))),
+            }
+        }),
+    );
+
+    let cwng_url = spawn_mock_server(cwng_app).await;
+    let sm_url = spawn_mock_server(sm_app).await;
+
+    // Zero-secret MCP server: ONLY URLs are configured on the server!
+    let cfg = Config::parse_from([
+        "calibre-web-next-mcp",
+        "--transport",
+        "http",
+        "--cwng-url",
+        &cwng_url,
+        "--shelfmark-url",
+        &sm_url,
+    ]);
+    let server = CalibreMcpServer::new(cfg).expect("server");
+    let app = build_http_router(server, None);
+
+    // 1. Alice calls `health` with her credentials -> authenticated as alice, Shelfmark queue=1.
+    let alice_rpc = mcp_http_call_tool(
+        &app,
+        "health",
+        &[
+            (HEADER_CWNG_USERNAME, "alice"),
+            (HEADER_CWNG_PASSWORD, "alice-pw"),
+            (HEADER_SHELFMARK_API_KEY, "alice-sm-key"),
+        ],
+    )
+    .await;
+    let alice_health: Value =
+        serde_json::from_str(alice_rpc["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(alice_health["status"], "ok");
+    assert_eq!(alice_health["cwng"]["details"]["username"], "alice");
+    assert_eq!(
+        alice_health["shelfmark"]["details"]["queue_counts"]["queued"],
+        1
+    );
+    assert_eq!(cwng_logins.load(Ordering::SeqCst), 1);
+
+    // 2. Bob calls `health` with his credentials -> isolated session as bob, Shelfmark queue=2.
+    let bob_rpc = mcp_http_call_tool(
+        &app,
+        "health",
+        &[
+            (HEADER_CWNG_USERNAME, "bob"),
+            (HEADER_CWNG_PASSWORD, "bob-pw"),
+            (HEADER_SHELFMARK_API_KEY, "bob-sm-key"),
+        ],
+    )
+    .await;
+    let bob_health: Value =
+        serde_json::from_str(bob_rpc["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(bob_health["status"], "ok");
+    assert_eq!(bob_health["cwng"]["details"]["username"], "bob");
+    assert_eq!(
+        bob_health["shelfmark"]["details"]["queue_counts"]["queued"],
+        2
+    );
+    assert_eq!(cwng_logins.load(Ordering::SeqCst), 2);
+
+    // 3. Alice calls `health` again -> reuses Alice's cached session (no extra CWNG login!).
+    let alice_rpc_2 = mcp_http_call_tool(
+        &app,
+        "health",
+        &[
+            (HEADER_CWNG_USERNAME, "alice"),
+            (HEADER_CWNG_PASSWORD, "alice-pw"),
+            (HEADER_SHELFMARK_API_KEY, "alice-sm-key"),
+        ],
+    )
+    .await;
+    let alice_health_2: Value = serde_json::from_str(
+        alice_rpc_2["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(alice_health_2["cwng"]["details"]["username"], "alice");
+    assert_eq!(cwng_logins.load(Ordering::SeqCst), 2);
+
+    // 4. Attacker with Alice's username + WRONG password MUST NOT reuse Alice's cached session!
+    let attacker_rpc = mcp_http_call_tool(
+        &app,
+        "health",
+        &[
+            (HEADER_CWNG_USERNAME, "alice"),
+            (HEADER_CWNG_PASSWORD, "wrong-password"),
+            (HEADER_SHELFMARK_API_KEY, "wrong-key"),
+        ],
+    )
+    .await;
+    let attacker_health: Value = serde_json::from_str(
+        attacker_rpc["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(attacker_health["status"], "degraded");
+    assert_eq!(attacker_health["cwng"]["status"], "error");
+    assert_eq!(attacker_health["shelfmark"]["status"], "error");
+    assert_eq!(cwng_logins.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn partial_header_credentials_do_not_fall_back_to_server_env_secrets() {
+    let cfg = Config::parse_from([
+        "calibre-web-next-mcp",
+        "--cwng-url",
+        "http://127.0.0.1:1",
+        "--cwng-username",
+        "server-admin",
+        "--cwng-password",
+        "server-secret",
+    ]);
+    let server = CalibreMcpServer::new(cfg).expect("server");
+
+    let mut headers = HeaderMap::new();
+    headers.insert(HEADER_CWNG_USERNAME, HeaderValue::from_static("alice"));
+    let auth = RequestAuth::from_headers(&headers);
+
+    let err = with_request_auth(auth, async { server.cwng() })
+        .await
+        .expect_err("partial headers must not fall back to server env credentials");
+    assert!(matches!(err, ClientError::Auth { .. }));
 }
