@@ -109,7 +109,7 @@ Build the binary and point your MCP client at it:
 cargo build --release
 ```
 
-Example MCP client configuration:
+Example MCP client configuration (Claude Desktop `claude_desktop_config.json`, Antigravity, or any `mcpServers`-compatible client):
 
 ```json
 {
@@ -129,13 +129,34 @@ Example MCP client configuration:
 }
 ```
 
-## Streamable HTTP Usage
+You can also run `stdio` mode directly from the pre-built GHCR image without installing Rust (see [docs/k3s-deployment.md](docs/k3s-deployment.md#local-stdio-via-ghcr-container-no-rust-toolchain-required)).
+
+## Streamable HTTP & K3s Deployment
+
+Run locally over Streamable HTTP:
 
 ```bash
-MCP_TRANSPORT=http MCP_HTTP_BIND=127.0.0.1:8080 cargo run
+MCP_TRANSPORT=http MCP_HTTP_BIND=127.0.0.1:8080 MCP_AUTH_TOKEN=dev-secret cargo run
 # Health check:
 curl -s http://127.0.0.1:8080/healthz
 ```
+
+Example remote Streamable HTTP client configuration (Antigravity / generic HTTP MCP client):
+
+```json
+{
+  "mcpServers": {
+    "calibre-web-next": {
+      "serverUrl": "https://calibre-mcp.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer replace-with-strong-random-token"
+      }
+    }
+  }
+}
+```
+
+For K3s deployment in the `calibre` namespace (`calibre-web-automated:8083` + `calibre-book-downloader:8084`), ready-to-adapt Kustomize manifests live in [`deploy/k3s/`](deploy/k3s/) and the full guide (SealedSecrets / ExternalSecrets / SOPS / Ingress / client examples) is in [docs/k3s-deployment.md](docs/k3s-deployment.md).
 
 ## Development
 
@@ -154,12 +175,21 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-## Container Build
+## Container Images (GHCR)
+
+Multi-arch (`linux/amd64`, `linux/arm64`) OCI images are published to GitHub Container Registry:
+
+```bash
+docker pull ghcr.io/julien-noblet/calibre-web-next-mcp:latest
+docker run --rm -p 8080:8080 \
+  -e MCP_AUTH_TOKEN=replace-with-strong-random-token \
+  -e CWNG_URL=http://host.docker.internal:8083 \
+  -e SHELFMARK_URL=http://host.docker.internal:8084 \
+  ghcr.io/julien-noblet/calibre-web-next-mcp:latest
+```
+
+To build locally:
 
 ```bash
 docker build -t calibre-web-next-mcp:local .
-docker run --rm -p 8080:8080 \
-  -e CWNG_URL=http://host.docker.internal:8083 \
-  -e SHELFMARK_URL=http://host.docker.internal:8084 \
-  calibre-web-next-mcp:local
 ```
