@@ -10,15 +10,17 @@ repository = "https://github.com/julien-noblet/calibre-web-next-mcp"
 [dependencies]
 anyhow = "1"
 axum = "0.8"
+bytes = "1"
 clap = { version = "4", features = ["derive", "env"] }
-reqwest = { version = "0.13", default-features = false, features = ["cookies", "json", "rustls"] }
+reqwest = { version = "0.13", default-features = false, features = ["cookies", "form", "json", "multipart", "query", "rustls"] }
 rmcp = { version = "3", default-features = false, features = ["base64", "macros", "server", "transport-io", "transport-streamable-http-server"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

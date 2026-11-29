@@ -14,9 +14,14 @@ Instructions and conventions for AI coding agents working in `calibre-web-next-m
 ## Repository Layout
 
 - `src/config.rs` — `clap` CLI + env var configuration (`Config`, `TransportMode`).
-- `src/server.rs` — `CalibreMcpServer` (`rmcp` `#[tool_router]` / `#[tool_handler]` + `ServerHandler`).
+- `src/clients/mod.rs` — shared client errors (`ClientError`) and binary payload types (`DownloadedFile`).
+- `src/clients/cwng.rs` — `CwngClient` (cookie store, single-flight session+CSRF login & 401/CSRF re-auth, optional Basic Auth fallback).
+- `src/clients/shelfmark.rs` — `ShelfmarkClient` (`SHELFMARK_API_KEY` headers + session fallback, `/api/status` health check).
+- `src/server.rs` — `CalibreMcpServer` (`rmcp` `#[tool_router]` / `#[tool_handler]` + `ServerHandler`, `ping` & `health` tools).
+- `src/transport.rs` — `stdio` and Streamable HTTP (`axum` `/mcp` + `/healthz` + optional `MCP_AUTH_TOKEN` bearer middleware).
 - `src/lib.rs` — crate module exports.
-- `src/main.rs` — binary entrypoint wiring `stdio` and `StreamableHttpService` (`axum`).
+- `src/main.rs` — binary entrypoint wiring `Config`, `CalibreMcpServer`, and transport runners.
+- `tests/clients_and_transport.rs` — offline HTTP mock tests for both clients and HTTP transport middleware.
 - `docs/api-coverage.md` — full upstream API audit and MCP tool-to-issue mapping (#4–#8).
 - `devenv.nix` / `devenv.yaml` / `.envrc` — reproducible dev shell (Rust, `treefmt`, `git-hooks`).
 - `.github/workflows/ci.yml` — CI checks (`fmt`, `clippy`, `test`).

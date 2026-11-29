@@ -33,14 +33,16 @@ All flags can be passed via CLI arguments or environment variables:
 | --- | --- | --- | --- |
 | `--transport` | `MCP_TRANSPORT` | `stdio` | Transport mode (`stdio` or `http`) |
 | `--http-bind` | `MCP_HTTP_BIND` | `0.0.0.0:8080` | Bind address for `http` mode |
-| `--http-bearer-token` | `MCP_HTTP_BEARER_TOKEN` | _(unset)_ | Optional bearer token for `/mcp` in `http` mode |
-| `--cwng-url` | `CWNG_URL` | `http://calibre-web-automated.calibre.svc.cluster.local:8083` | Calibre-Web-NextGen base URL |
+| `--auth-token` | `MCP_AUTH_TOKEN` *(alias `MCP_HTTP_BEARER_TOKEN`)* | _(unset)_ | Optional bearer token protecting `/mcp` in `http` mode (`/healthz` stays open for probes) |
+| `--http-timeout-secs` | `MCP_HTTP_TIMEOUT_SECS` | `30` | Upstream HTTP request timeout in seconds |
+| `--cwng-url` | `CWNG_URL` | _(unset)_ | Calibre-Web-NextGen base URL (e.g. `http://calibre-web-automated.calibre.svc.cluster.local:8083`). Leave unset to run without CWNG. |
 | `--cwng-username` | `CWNG_USERNAME` | _(unset)_ | Calibre-Web-NextGen username |
 | `--cwng-password` | `CWNG_PASSWORD` | _(unset)_ | Calibre-Web-NextGen password or app password |
-| `--shelfmark-url` | `SHELFMARK_URL` | `http://calibre-book-downloader.calibre.svc.cluster.local:8084` | Shelfmark base URL |
-| `--shelfmark-api-key` | `SHELFMARK_API_KEY` | _(unset)_ | Shelfmark API key (`Authorization: Bearer` / `X-Api-Key`) |
-| `--shelfmark-username` | `SHELFMARK_USERNAME` | _(unset)_ | Optional Shelfmark username (session fallback) |
-| `--shelfmark-password` | `SHELFMARK_PASSWORD` | _(unset)_ | Optional Shelfmark password (session fallback) |
+| `--cwng-basic-auth` | `CWNG_BASIC_AUTH` | `false` | Use HTTP Basic Auth instead of Session Cookie + CSRF (allow-listed CWNG endpoints & OPDS only) |
+| `--shelfmark-url` | `SHELFMARK_URL` | _(unset)_ | Shelfmark base URL (e.g. `http://calibre-book-downloader.calibre.svc.cluster.local:8084`). Leave unset to run without Shelfmark. |
+| `--shelfmark-api-key` | `SHELFMARK_API_KEY` | _(unset)_ | Shelfmark API key (`Authorization: Bearer` + `X-Api-Key`) |
+| `--shelfmark-username` | `SHELFMARK_USERNAME` | _(unset)_ | Optional Shelfmark username (session fallback when API key is unset) |
+| `--shelfmark-password` | `SHELFMARK_PASSWORD` | _(unset)_ | Optional Shelfmark password (session fallback when API key is unset) |
 | — | `RUST_LOG` | `info` | Tracing filter (logs always go to `stderr`) |
 
 ## Local `stdio` Usage
