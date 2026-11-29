@@ -10,17 +10,26 @@ RUN apt-get update \
 
 # Cache dependencies separately from application sources.
 COPY Cargo.toml Cargo.lock ./
-RUN mkdir -p src \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
+    mkdir -p src \
     && echo 'pub fn _stub() {}' > src/lib.rs \
     && echo 'fn main() {}' > src/main.rs \
     && cargo build --release --locked \
     && rm -rf src
 
 COPY src ./src
-RUN touch src/lib.rs src/main.rs \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
+    touch src/lib.rs src/main.rs \
     && cargo build --release --locked
 
 FROM gcr.io/distroless/cc-debian12:nonroot AS runtime
+
+LABEL org.opencontainers.image.title="calibre-web-next-mcp" \
+      org.opencontainers.image.description="Rust MCP server for Calibre-Web-NextGen and Shelfmark (stdio & Streamable HTTP)" \
+      org.opencontainers.image.source="https://github.com/julien-noblet/calibre-web-next-mcp" \
+      org.opencontainers.image.licenses="MIT"
 
 COPY --from=builder /app/target/release/calibre-web-next-mcp /usr/local/bin/calibre-web-next-mcp
 

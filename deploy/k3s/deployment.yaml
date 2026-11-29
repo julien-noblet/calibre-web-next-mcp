@@ -1,0 +1,111 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: calibre-web-next-mcp
+  namespace: calibre
+  labels:
+    app.kubernetes.io/name: calibre-web-next-mcp
+    app.kubernetes.io/component: mcp-server
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: calibre-web-next-mcp
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: calibre-web-next-mcp
+        app.kubernetes.io/component: mcp-server
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: calibre-web-next-mcp
+          # Pin to a release tag (e.g. :0.1.0) or immutable digest in production.
+          image: ghcr.io/julien-noblet/calibre-web-next-mcp:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: MCP_TRANSPORT
+              value: "http"
+            - name: MCP_HTTP_BIND
+              value: "0.0.0.0:8080"
+            - name: CWNG_URL
+              value: "http://calibre-web-automated.calibre.svc.cluster.local:8083"
+            - name: SHELFMARK_URL
+              value: "http://calibre-book-downloader.calibre.svc.cluster.local:8084"
+            - name: RUST_LOG
+              value: "info"
+            - name: MCP_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: calibre-web-next-mcp-secret
+                  key: MCP_AUTH_TOKEN
+            - name: CWNG_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: calibre-web-next-mcp-secret
+                  key: CWNG_USERNAME
+                  optional: true
+            - name: CWNG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: calibre-web-next-mcp-secret
+                  key: CWNG_PASSWORD
+                  optional: true
+            - name: SHELFMARK_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: calibre-web-next-mcp-secret
+                  key: SHELFMARK_API_KEY
+                  optional: true
+            - name: SHELFMARK_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: calibre-web-next-mcp-secret
+                  key: SHELFMARK_USERNAME
+                  optional: true
+            - name: SHELFMARK_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: calibre-web-next-mcp-secret
+                  key: SHELFMARK_PASSWORD
+                  optional: true
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL

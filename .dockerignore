@@ -1,0 +1,13 @@
+target/
+.git/
+.github/
+.devenv/
+.direnv/
+deploy/
+docs/
+tests/
+devenv.nix
+devenv.yaml
+devenv.lock
+.envrc
+*.md
