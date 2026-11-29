@@ -95,7 +95,9 @@ impl CalibreMcpServer {
         Self {
             cwng,
             shelfmark,
-            tool_router: Self::tool_router(),
+            tool_router: Self::tool_router()
+                + Self::cwng_catalog_router()
+                + Self::cwng_organization_router(),
         }
     }
 
