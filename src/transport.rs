@@ -19,7 +19,7 @@ use rmcp::{
     },
 };
 
-use crate::server::CalibreMcpServer;
+use crate::{config::AllowedHosts, server::CalibreMcpServer};
 
 /// Runs the MCP server over standard input/output (`stdio` transport).
 pub async fn run_stdio(server: CalibreMcpServer) -> anyhow::Result<()> {
@@ -31,16 +31,29 @@ pub async fn run_stdio(server: CalibreMcpServer) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn streamable_http_config(allowed_hosts: AllowedHosts) -> StreamableHttpServerConfig {
+    let config = StreamableHttpServerConfig::default();
+    match allowed_hosts {
+        AllowedHosts::DefaultLoopback => config,
+        AllowedHosts::AllowList(hosts) => config.with_allowed_hosts(hosts),
+        AllowedHosts::Any => config.disable_allowed_hosts(),
+    }
+}
+
 /// Builds the Axum router serving `/healthz` (unauthenticated) and `/mcp` (Streamable HTTP,
-/// optionally protected by a static bearer token).
-pub fn build_http_router(server: CalibreMcpServer, bearer_token: Option<String>) -> Router {
+/// optionally protected by a static bearer token and configured `Host` allow-list).
+pub fn build_http_router(
+    server: CalibreMcpServer,
+    bearer_token: Option<String>,
+    allowed_hosts: AllowedHosts,
+) -> Router {
     let health_server = server.clone();
     let mcp_server = server;
 
     let mcp_service = StreamableHttpService::new(
         move || Ok(mcp_server.clone()),
         Arc::new(LocalSessionManager::default()),
-        StreamableHttpServerConfig::default(),
+        streamable_http_config(allowed_hosts),
     );
 
     let mut mcp_router = Router::new().nest_service("/mcp", mcp_service);
@@ -69,11 +82,13 @@ pub async fn run_http(
     server: CalibreMcpServer,
     bind: &str,
     bearer_token: Option<String>,
+    allowed_hosts: AllowedHosts,
 ) -> anyhow::Result<()> {
     let auth_enabled = bearer_token
         .as_deref()
         .is_some_and(|t| !t.trim().is_empty());
-    let app = build_http_router(server, bearer_token);
+    let allowed_hosts_for_log = allowed_hosts.clone();
+    let app = build_http_router(server, bearer_token, allowed_hosts);
 
     let listener = tokio::net::TcpListener::bind(bind)
         .await
@@ -82,6 +97,7 @@ pub async fn run_http(
     tracing::info!(
         address = %bind,
         bearer_auth = auth_enabled,
+        allowed_hosts = ?allowed_hosts_for_log,
         "listening for Streamable HTTP MCP requests"
     );
     axum::serve(listener, app)

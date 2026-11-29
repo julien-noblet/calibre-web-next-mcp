@@ -185,6 +185,13 @@ spec:
                   name: http
 ```
 
+> **DNS rebinding protection (`MCP_ALLOWED_HOSTS`)**: By default, `rmcp`'s Streamable HTTP transport only accepts loopback `Host` headers (`localhost`, `127.0.0.1`, `::1`) and returns `403 Forbidden: Host header is not allowed` for external Ingress or ClusterIP hostnames. When serving `/mcp` behind Traefik or another reverse proxy, set `MCP_ALLOWED_HOSTS` on the Deployment to a comma-separated list of permitted hosts (for example `calibre-mcp.example.com,calibre-web-next-mcp.calibre.svc.cluster.local`).
+>
+> - Bare hostnames (e.g. `calibre-mcp.example.com`) match requests with or without an explicit port (`calibre-mcp.example.com`, `calibre-mcp.example.com:443`).
+> - `host:port` entries (e.g. `calibre-mcp.example.com:8443`) match only that exact port.
+> - Loopback hosts (`localhost`, `127.0.0.1`, `::1`) remain permitted alongside explicit entries so `kubectl port-forward` keeps working.
+> - Set `MCP_ALLOWED_HOSTS=*` only if you want to disable `Host` allow-list checking completely (not recommended for public deployments).
+
 > **Security note**: Always set `MCP_AUTH_TOKEN` when running in `http` mode. Requests to `/mcp` without a matching `Authorization: Bearer <token>` header are rejected with `401 Unauthorized` using constant-time token comparison. `/healthz` remains unauthenticated for Kubernetes probes and exposes only service liveness/configuration booleans (never secrets).
 
 ## Client Configuration Examples

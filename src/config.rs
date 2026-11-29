@@ -12,6 +12,20 @@ pub enum TransportMode {
     Http,
 }
 
+/// Default loopback hosts permitted by `rmcp`'s DNS rebinding protection.
+pub const DEFAULT_LOOPBACK_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
+
+/// Policy for validating inbound HTTP `Host` headers (DNS rebinding protection).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AllowedHosts {
+    /// Default `rmcp` loopback-only protection (`localhost`, `127.0.0.1`, `::1`).
+    DefaultLoopback,
+    /// Allow the configured hosts (plus loopback hosts so local probes/port-forwarding keep working).
+    AllowList(Vec<String>),
+    /// Disable `Host` allow-list checking (`*`), permitting any valid `Host` header.
+    Any,
+}
+
 /// CLI and environment configuration for `calibre-web-next-mcp`.
 #[derive(Clone, Parser)]
 #[command(name = "calibre-web-next-mcp", version, about)]
@@ -23,6 +37,14 @@ pub struct Config {
     /// Bind address when running in `http` transport mode.
     #[arg(long, env = "MCP_HTTP_BIND", default_value = "0.0.0.0:8080")]
     pub http_bind: String,
+
+    /// Comma-separated list of allowed HTTP `Host` headers for DNS rebinding protection
+    /// in `http` mode (e.g. `calibre-mcp.local,calibre-web-next-mcp.calibre.svc.cluster.local`).
+    /// Bare hostnames match any port; `host:port` entries match only that exact port.
+    /// Loopback hosts (`localhost`, `127.0.0.1`, `::1`) remain allowed alongside explicit entries.
+    /// Leave unset/empty for loopback-only default, or pass `*` to allow any valid `Host` header.
+    #[arg(long, env = "MCP_ALLOWED_HOSTS", value_delimiter = ',')]
+    pub allowed_hosts: Vec<String>,
 
     /// Optional bearer token protecting the Streamable HTTP `/mcp` endpoint.
     #[arg(long, env = "MCP_AUTH_TOKEN")]
@@ -71,6 +93,50 @@ pub struct Config {
 }
 
 impl Config {
+    /// Returns the effective HTTP `Host` validation policy.
+    ///
+    /// - Empty / unset: [`AllowedHosts::DefaultLoopback`] (preserves `rmcp`'s loopback-only default).
+    /// - Contains `*`: [`AllowedHosts::Any`] (disables `rmcp`'s `Host` allow-list).
+    /// - Explicit host entries: [`AllowedHosts::AllowList`] with trimmed, non-empty entries
+    ///   plus loopback hosts (`localhost`, `127.0.0.1`, `::1`) so local probes and `port-forward`
+    ///   keep working.
+    #[must_use]
+    pub fn effective_allowed_hosts(&self) -> AllowedHosts {
+        let mut hosts = Vec::new();
+        for raw in &self.allowed_hosts {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if trimmed == "*" {
+                return AllowedHosts::Any;
+            }
+            if !hosts
+                .iter()
+                .any(|existing: &String| existing.eq_ignore_ascii_case(trimmed))
+            {
+                hosts.push(trimmed.to_owned());
+            }
+        }
+
+        if hosts.is_empty() {
+            return AllowedHosts::DefaultLoopback;
+        }
+
+        for loopback in DEFAULT_LOOPBACK_HOSTS {
+            let already_present = hosts.iter().any(|existing| {
+                existing
+                    .trim_matches(['[', ']'])
+                    .eq_ignore_ascii_case(loopback)
+            });
+            if !already_present {
+                hosts.push(loopback.to_owned());
+            }
+        }
+
+        AllowedHosts::AllowList(hosts)
+    }
+
     /// Returns the effective HTTP bearer token (`MCP_AUTH_TOKEN` takes precedence over
     /// `MCP_HTTP_BEARER_TOKEN`), ignoring empty/whitespace-only values.
     #[must_use]
@@ -103,6 +169,7 @@ impl fmt::Debug for Config {
         f.debug_struct("Config")
             .field("transport", &self.transport)
             .field("http_bind", &self.http_bind)
+            .field("allowed_hosts", &self.effective_allowed_hosts())
             .field("auth_token", &redacted(self.effective_auth_token()))
             .field("http_timeout_secs", &self.http_timeout_secs)
             .field("cwng_url", &self.effective_cwng_url())
@@ -140,6 +207,7 @@ mod tests {
         let cfg = Config::parse_from(["calibre-web-next-mcp"]);
         assert_eq!(cfg.transport, TransportMode::Stdio);
         assert_eq!(cfg.http_bind, "0.0.0.0:8080");
+        assert_eq!(cfg.effective_allowed_hosts(), AllowedHosts::DefaultLoopback);
         assert_eq!(cfg.http_timeout_secs, 30);
         assert!(cfg.effective_auth_token().is_none());
         assert!(cfg.effective_cwng_url().is_none());
@@ -172,9 +240,67 @@ mod tests {
     }
 
     #[test]
-    fn debug_redacts_secrets() {
+    fn allowed_hosts_parses_comma_separated_trims_and_preserves_loopback() {
         let cfg = Config::parse_from([
             "calibre-web-next-mcp",
+            "--allowed-hosts",
+            " calibre-mcp.local , , calibre-web-next-mcp.calibre.svc.cluster.local:8080 , calibre-mcp.local ",
+        ]);
+        assert_eq!(
+            cfg.effective_allowed_hosts(),
+            AllowedHosts::AllowList(vec![
+                "calibre-mcp.local".to_owned(),
+                "calibre-web-next-mcp.calibre.svc.cluster.local:8080".to_owned(),
+                "localhost".to_owned(),
+                "127.0.0.1".to_owned(),
+                "::1".to_owned(),
+            ])
+        );
+    }
+
+    #[test]
+    fn allowed_hosts_empty_or_whitespace_stays_default_loopback() {
+        let cfg = Config::parse_from(["calibre-web-next-mcp", "--allowed-hosts", " ,  , "]);
+        assert_eq!(cfg.effective_allowed_hosts(), AllowedHosts::DefaultLoopback);
+    }
+
+    #[test]
+    fn allowed_hosts_wildcard_disables_allowlist() {
+        let cfg = Config::parse_from(["calibre-web-next-mcp", "--allowed-hosts", "*"]);
+        assert_eq!(cfg.effective_allowed_hosts(), AllowedHosts::Any);
+
+        let cfg_mixed = Config::parse_from([
+            "calibre-web-next-mcp",
+            "--allowed-hosts",
+            "calibre-mcp.local, * ",
+        ]);
+        assert_eq!(cfg_mixed.effective_allowed_hosts(), AllowedHosts::Any);
+    }
+
+    #[test]
+    fn allowed_hosts_deduplicates_explicit_loopback_entries() {
+        let cfg = Config::parse_from([
+            "calibre-web-next-mcp",
+            "--allowed-hosts",
+            "calibre-mcp.local, [::1], LOCALHOST",
+        ]);
+        assert_eq!(
+            cfg.effective_allowed_hosts(),
+            AllowedHosts::AllowList(vec![
+                "calibre-mcp.local".to_owned(),
+                "[::1]".to_owned(),
+                "LOCALHOST".to_owned(),
+                "127.0.0.1".to_owned(),
+            ])
+        );
+    }
+
+    #[test]
+    fn debug_redacts_secrets_and_includes_allowed_hosts() {
+        let cfg = Config::parse_from([
+            "calibre-web-next-mcp",
+            "--allowed-hosts",
+            "calibre-mcp.local",
             "--auth-token",
             "top-secret-mcp",
             "--cwng-password",
@@ -190,6 +316,7 @@ mod tests {
         assert!(!dbg.contains("sm-key"));
         assert!(!dbg.contains("sm-pass"));
         assert!(dbg.contains("[REDACTED]"));
+        assert!(dbg.contains("calibre-mcp.local"));
     }
 
     #[test]

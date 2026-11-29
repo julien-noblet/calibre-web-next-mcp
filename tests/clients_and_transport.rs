@@ -21,7 +21,7 @@ use calibre_web_next_mcp::{
         with_request_auth,
     },
     clients::{ClientError, CwngClient, CwngConfig, ShelfmarkClient, ShelfmarkConfig},
-    config::Config,
+    config::{AllowedHosts, Config},
     server::CalibreMcpServer,
     transport::build_http_router,
 };
@@ -601,7 +601,11 @@ async fn http_transport_healthz_and_bearer_auth_enforcement() {
     let cfg = Config::parse_from(["calibre-web-next-mcp", "--transport", "http"]);
     let server = CalibreMcpServer::new(cfg).expect("server");
 
-    let app = build_http_router(server.clone(), Some("my-mcp-token".into()));
+    let app = build_http_router(
+        server.clone(),
+        Some("my-mcp-token".into()),
+        AllowedHosts::DefaultLoopback,
+    );
 
     // /healthz stays unauthenticated for K3s liveness/readiness probes.
     let health_resp = app
@@ -678,7 +682,7 @@ async fn http_transport_healthz_and_bearer_auth_enforcement() {
     );
 
     // Without bearer token configured, /mcp allows unauthenticated initialize.
-    let open_app = build_http_router(server, None);
+    let open_app = build_http_router(server, None, AllowedHosts::DefaultLoopback);
     let open_resp = open_app
         .oneshot(
             Request::builder()
@@ -918,7 +922,7 @@ async fn http_per_user_headers_isolate_sessions_and_prevent_cross_user_leaks() {
         &sm_url,
     ]);
     let server = CalibreMcpServer::new(cfg).expect("server");
-    let app = build_http_router(server, None);
+    let app = build_http_router(server, None, AllowedHosts::DefaultLoopback);
 
     // 1. Alice calls `health` with her credentials -> authenticated as alice, Shelfmark queue=1.
     let alice_rpc = mcp_http_call_tool(
@@ -1026,4 +1030,119 @@ async fn partial_header_credentials_do_not_fall_back_to_server_env_secrets() {
         .await
         .expect_err("partial headers must not fall back to server env credentials");
     assert!(matches!(err, ClientError::Auth { .. }));
+}
+
+async fn send_initialize_with_host(app: &Router, host: &str) -> StatusCode {
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header(header::HOST, host)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::ACCEPT, "application/json, text/event-stream")
+                .body(Body::from(
+                    r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"0.1"}}}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    resp.status()
+}
+
+#[tokio::test]
+async fn http_transport_allowed_hosts_default_rejects_non_loopback() {
+    let cfg = Config::parse_from(["calibre-web-next-mcp", "--transport", "http"]);
+    let allowed_hosts = cfg.effective_allowed_hosts();
+    let server = CalibreMcpServer::new(cfg).expect("server");
+    let app = build_http_router(server, None, allowed_hosts);
+
+    assert_eq!(
+        send_initialize_with_host(&app, "calibre-mcp.local").await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        send_initialize_with_host(&app, "localhost:8080").await,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn http_transport_allowed_hosts_explicit_list_and_port_matching() {
+    let cfg = Config::parse_from([
+        "calibre-web-next-mcp",
+        "--transport",
+        "http",
+        "--allowed-hosts",
+        "calibre-mcp.local,calibre-web-next-mcp.calibre.svc.cluster.local,pinned.local:8443",
+    ]);
+    let allowed_hosts = cfg.effective_allowed_hosts();
+    let server = CalibreMcpServer::new(cfg).expect("server");
+    let app = build_http_router(server, None, allowed_hosts);
+
+    // Bare hostnames match with or without an explicit port.
+    assert_eq!(
+        send_initialize_with_host(&app, "calibre-mcp.local").await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        send_initialize_with_host(&app, "calibre-mcp.local:80").await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        send_initialize_with_host(&app, "calibre-web-next-mcp.calibre.svc.cluster.local:8080")
+            .await,
+        StatusCode::OK
+    );
+
+    // Loopback stays allowed alongside explicit hosts (e.g. for kubectl port-forward).
+    assert_eq!(
+        send_initialize_with_host(&app, "localhost:8080").await,
+        StatusCode::OK
+    );
+
+    // Port-pinned entries require an exact port match.
+    assert_eq!(
+        send_initialize_with_host(&app, "pinned.local:8443").await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        send_initialize_with_host(&app, "pinned.local:8080").await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        send_initialize_with_host(&app, "pinned.local").await,
+        StatusCode::FORBIDDEN
+    );
+
+    // Unlisted hosts are rejected with 403.
+    assert_eq!(
+        send_initialize_with_host(&app, "evil.example").await,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+async fn http_transport_allowed_hosts_wildcard_allows_any_host() {
+    let cfg = Config::parse_from([
+        "calibre-web-next-mcp",
+        "--transport",
+        "http",
+        "--allowed-hosts",
+        "*",
+    ]);
+    let allowed_hosts = cfg.effective_allowed_hosts();
+    let server = CalibreMcpServer::new(cfg).expect("server");
+    let app = build_http_router(server, None, allowed_hosts);
+
+    assert_eq!(
+        send_initialize_with_host(&app, "any.example").await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        send_initialize_with_host(&app, "calibre-mcp.local:8080").await,
+        StatusCode::OK
+    );
 }
