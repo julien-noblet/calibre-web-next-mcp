@@ -19,8 +19,12 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let config = Config::parse();
+    let allowed_hosts = config
+        .effective_allowed_hosts()
+        .context("invalid MCP_ALLOWED_HOSTS configuration")?;
     tracing::info!(
         transport = ?config.transport,
+        allowed_hosts = ?allowed_hosts,
         cwng_url = ?config.effective_cwng_url(),
         shelfmark_url = ?config.effective_shelfmark_url(),
         "starting calibre-web-next-mcp"
@@ -34,6 +38,6 @@ async fn main() -> anyhow::Result<()> {
 
     match transport {
         TransportMode::Stdio => run_stdio(server).await,
-        TransportMode::Http => run_http(server, &http_bind, auth_token).await,
+        TransportMode::Http => run_http(server, &http_bind, auth_token, allowed_hosts).await,
     }
 }

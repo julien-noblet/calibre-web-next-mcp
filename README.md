@@ -89,6 +89,7 @@ All flags can be passed via CLI arguments or environment variables:
 | --- | --- | --- | --- |
 | `--transport` | `MCP_TRANSPORT` | `stdio` | Transport mode (`stdio` or `http`) |
 | `--http-bind` | `MCP_HTTP_BIND` | `0.0.0.0:8080` | Bind address for `http` mode |
+| `--allowed-hosts` | `MCP_ALLOWED_HOSTS` | _(loopback only)_ | Comma-separated allowed HTTP `Host` entries in `http` mode (DNS rebinding protection): hostnames, `host:port`, IP literals, and IPv4/IPv6 CIDRs (e.g. `calibre-mcp.local,192.168.1.0/24,10.42.0.0/16,10.43.0.0/16,10.44.0.0/16`). Bare hostnames/IPs and CIDRs match any port; `host:port` matches only that port; loopback (`localhost`, `127.0.0.1`, `::1`) stays allowed alongside explicit entries. Pass `*` to disable host checking. |
 | `--auth-token` | `MCP_AUTH_TOKEN` *(alias `MCP_HTTP_BEARER_TOKEN`)* | _(unset)_ | Optional bearer token protecting `/mcp` in `http` mode (`/healthz` stays open for probes) |
 | `--http-timeout-secs` | `MCP_HTTP_TIMEOUT_SECS` | `30` | Upstream HTTP request timeout in seconds |
 | `--cwng-url` | `CWNG_URL` | _(unset)_ | Calibre-Web-NextGen base URL (e.g. `http://calibre-web-automated.calibre.svc.cluster.local:8083`). Leave unset to run without CWNG. |
