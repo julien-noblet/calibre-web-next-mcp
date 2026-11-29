@@ -19,7 +19,9 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let config = Config::parse();
-    let allowed_hosts = config.effective_allowed_hosts();
+    let allowed_hosts = config
+        .effective_allowed_hosts()
+        .context("invalid MCP_ALLOWED_HOSTS configuration")?;
     tracing::info!(
         transport = ?config.transport,
         allowed_hosts = ?allowed_hosts,

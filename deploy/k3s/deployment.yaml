@@ -39,11 +39,12 @@ spec:
               value: "http"
             - name: MCP_HTTP_BIND
               value: "0.0.0.0:8080"
-            # Required when exposing /mcp behind Traefik Ingress or calling via ClusterIP DNS.
-            # Comma-separated hostnames (bare hostnames match any port; host:port matches exact port).
+            # Required when exposing /mcp behind Traefik Ingress or calling via LAN/ClusterIP IPs or DNS.
+            # Comma-separated hostnames, host:port, IP literals, and/or IPv4/IPv6 CIDRs.
+            # Bare hostnames/IPs and CIDRs match any port; host:port matches exact port.
             # Loopback hosts stay allowed alongside explicit entries; set "*" to disable Host checking.
             # - name: MCP_ALLOWED_HOSTS
-            #   value: "calibre-mcp.example.com,calibre-web-next-mcp.calibre.svc.cluster.local"
+            #   value: "calibre-mcp.local,calibre-web-next-mcp.calibre.svc.cluster.local,192.168.1.0/24,10.42.0.0/16,10.43.0.0/16,10.44.0.0/16"
             - name: CWNG_URL
               value: "http://calibre-web-automated.calibre.svc.cluster.local:8083"
             - name: SHELFMARK_URL

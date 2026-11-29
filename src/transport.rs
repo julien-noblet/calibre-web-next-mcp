@@ -19,7 +19,10 @@ use rmcp::{
     },
 };
 
-use crate::{config::AllowedHosts, server::CalibreMcpServer};
+use crate::{
+    config::{AllowedHostEntry, AllowedHosts, parse_host_authority},
+    server::CalibreMcpServer,
+};
 
 /// Runs the MCP server over standard input/output (`stdio` transport).
 pub async fn run_stdio(server: CalibreMcpServer) -> anyhow::Result<()> {
@@ -31,12 +34,13 @@ pub async fn run_stdio(server: CalibreMcpServer) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn streamable_http_config(allowed_hosts: AllowedHosts) -> StreamableHttpServerConfig {
+fn streamable_http_config(allowed_hosts: &AllowedHosts) -> StreamableHttpServerConfig {
     let config = StreamableHttpServerConfig::default();
     match allowed_hosts {
         AllowedHosts::DefaultLoopback => config,
-        AllowedHosts::AllowList(hosts) => config.with_allowed_hosts(hosts),
-        AllowedHosts::Any => config.disable_allowed_hosts(),
+        // `AllowList` is enforced by our own Axum middleware (which supports CIDRs in addition to
+        // hostnames/`host:port`), while `Any` disables host filtering completely.
+        AllowedHosts::AllowList(_) | AllowedHosts::Any => config.disable_allowed_hosts(),
     }
 }
 
@@ -53,10 +57,20 @@ pub fn build_http_router(
     let mcp_service = StreamableHttpService::new(
         move || Ok(mcp_server.clone()),
         Arc::new(LocalSessionManager::default()),
-        streamable_http_config(allowed_hosts),
+        streamable_http_config(&allowed_hosts),
     );
 
     let mut mcp_router = Router::new().nest_service("/mcp", mcp_service);
+
+    // Enforce custom allow-list (hostnames, `host:port`, IPs, and IPv4/IPv6 CIDRs) inside
+    // `require_bearer_auth` so unauthenticated requests still get `401 Unauthorized` first.
+    if let AllowedHosts::AllowList(entries) = allowed_hosts {
+        let entries = Arc::new(entries);
+        mcp_router = mcp_router.layer(middleware::from_fn_with_state(
+            entries,
+            require_allowed_host,
+        ));
+    }
 
     if let Some(token) = bearer_token.filter(|t| !t.trim().is_empty()) {
         let expected = Arc::new(token);
@@ -105,6 +119,42 @@ pub async fn run_http(
         .await
         .context("HTTP server error")?;
     Ok(())
+}
+
+async fn require_allowed_host(
+    State(entries): State<Arc<Vec<AllowedHostEntry>>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let mut host_headers = req.headers().get_all(header::HOST).iter();
+    let raw_host = match (host_headers.next(), host_headers.next()) {
+        // Reject duplicate Host headers.
+        (Some(_), Some(_)) => None,
+        (Some(value), None) => value.to_str().ok(),
+        // HTTP/2 carries the host in `:authority`.
+        (None, _) => req
+            .uri()
+            .authority()
+            .map(axum::http::uri::Authority::as_str),
+    };
+
+    let allowed = raw_host
+        .and_then(parse_host_authority)
+        .is_some_and(|(host, port)| entries.iter().any(|entry| entry.matches(&host, port)));
+
+    if allowed {
+        next.run(req).await
+    } else {
+        tracing::warn!(
+            host = ?raw_host,
+            "rejected request with disallowed or invalid Host header"
+        );
+        (
+            StatusCode::FORBIDDEN,
+            "Forbidden: Host header is not allowed",
+        )
+            .into_response()
+    }
 }
 
 async fn require_bearer_auth(

@@ -1055,7 +1055,7 @@ async fn send_initialize_with_host(app: &Router, host: &str) -> StatusCode {
 #[tokio::test]
 async fn http_transport_allowed_hosts_default_rejects_non_loopback() {
     let cfg = Config::parse_from(["calibre-web-next-mcp", "--transport", "http"]);
-    let allowed_hosts = cfg.effective_allowed_hosts();
+    let allowed_hosts = cfg.effective_allowed_hosts().unwrap();
     let server = CalibreMcpServer::new(cfg).expect("server");
     let app = build_http_router(server, None, allowed_hosts);
 
@@ -1078,7 +1078,7 @@ async fn http_transport_allowed_hosts_explicit_list_and_port_matching() {
         "--allowed-hosts",
         "calibre-mcp.local,calibre-web-next-mcp.calibre.svc.cluster.local,pinned.local:8443",
     ]);
-    let allowed_hosts = cfg.effective_allowed_hosts();
+    let allowed_hosts = cfg.effective_allowed_hosts().unwrap();
     let server = CalibreMcpServer::new(cfg).expect("server");
     let app = build_http_router(server, None, allowed_hosts);
 
@@ -1125,6 +1125,97 @@ async fn http_transport_allowed_hosts_explicit_list_and_port_matching() {
 }
 
 #[tokio::test]
+async fn http_transport_allowed_hosts_multi_cidr_ipv6_and_auth_precedence() {
+    let cfg = Config::parse_from([
+        "calibre-web-next-mcp",
+        "--transport",
+        "http",
+        "--allowed-hosts",
+        "calibre-mcp.local,192.168.1.0/24,10.42.0.0/16,10.43.0.0/16,10.44.0.0/16,fd00::/8",
+    ]);
+    let allowed_hosts = cfg.effective_allowed_hosts().unwrap();
+    let server = CalibreMcpServer::new(cfg).expect("server");
+    let app = build_http_router(server, Some("secret-tok".into()), allowed_hosts);
+
+    let send_with_auth = |host: Option<&str>, token: Option<&str>| {
+        let app = app.clone();
+        let host = host.map(str::to_owned);
+        let token = token.map(str::to_owned);
+        async move {
+            let mut builder = Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::ACCEPT, "application/json, text/event-stream");
+            if let Some(h) = host {
+                builder = builder.header(header::HOST, h);
+            }
+            if let Some(t) = token {
+                builder = builder.header(header::AUTHORIZATION, format!("Bearer {t}"));
+            }
+            let resp = app
+                .oneshot(
+                    builder
+                        .body(Body::from(
+                            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"0.1"}}}"#,
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = resp.status();
+            let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            (status, String::from_utf8_lossy(&body).into_owned())
+        }
+    };
+
+    // Unauthenticated requests get 401 BEFORE Host filtering runs (even with disallowed Host).
+    let (status, _) = send_with_auth(Some("evil.example"), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Allowed hostname & IPv4/IPv6 CIDR matches succeed with 200.
+    for host in [
+        "calibre-mcp.local",
+        "192.168.1.150",
+        "192.168.1.150:8080",
+        "10.42.0.5:8080",
+        "10.43.15.27:8080",
+        "10.44.3.47:8080",
+        "[fd12::1]:8080",
+        "localhost:8080",
+    ] {
+        let (status, body) = send_with_auth(Some(host), Some("secret-tok")).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "expected 200 for allowed Host `{host}`, got {status}: {body}"
+        );
+    }
+
+    // Disallowed hosts/IPs and missing Host header return 403 Forbidden.
+    for host in [
+        Some("192.168.2.10"),
+        Some("10.45.0.1"),
+        Some("evil.example"),
+        Some("[fe80::1]:8080"),
+        None,
+    ] {
+        let (status, body) = send_with_auth(host, Some("secret-tok")).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "expected 403 for Host `{host:?}`, got {status}: {body}"
+        );
+        assert!(
+            body.contains("Forbidden: Host header is not allowed"),
+            "unexpected 403 body for `{host:?}`: {body}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn http_transport_allowed_hosts_wildcard_allows_any_host() {
     let cfg = Config::parse_from([
         "calibre-web-next-mcp",
@@ -1133,7 +1224,7 @@ async fn http_transport_allowed_hosts_wildcard_allows_any_host() {
         "--allowed-hosts",
         "*",
     ]);
-    let allowed_hosts = cfg.effective_allowed_hosts();
+    let allowed_hosts = cfg.effective_allowed_hosts().unwrap();
     let server = CalibreMcpServer::new(cfg).expect("server");
     let app = build_http_router(server, None, allowed_hosts);
 

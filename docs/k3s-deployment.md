@@ -185,9 +185,9 @@ spec:
                   name: http
 ```
 
-> **DNS rebinding protection (`MCP_ALLOWED_HOSTS`)**: By default, `rmcp`'s Streamable HTTP transport only accepts loopback `Host` headers (`localhost`, `127.0.0.1`, `::1`) and returns `403 Forbidden: Host header is not allowed` for external Ingress or ClusterIP hostnames. When serving `/mcp` behind Traefik or another reverse proxy, set `MCP_ALLOWED_HOSTS` on the Deployment to a comma-separated list of permitted hosts (for example `calibre-mcp.example.com,calibre-web-next-mcp.calibre.svc.cluster.local`).
+> **DNS rebinding protection (`MCP_ALLOWED_HOSTS`)**: By default, `rmcp`'s Streamable HTTP transport only accepts loopback `Host` headers (`localhost`, `127.0.0.1`, `::1`) and returns `403 Forbidden: Host header is not allowed` for external Ingress, LAN IP, or ClusterIP hostnames. When serving `/mcp` behind Traefik or inside K3s, set `MCP_ALLOWED_HOSTS` on the Deployment to a comma-separated list of permitted hostnames, `host:port` authorities, IP literals, and/or IPv4/IPv6 CIDRs (for example `calibre-mcp.local,calibre-web-next-mcp.calibre.svc.cluster.local,192.168.1.0/24,10.42.0.0/16,10.43.0.0/16,10.44.0.0/16`).
 >
-> - Bare hostnames (e.g. `calibre-mcp.example.com`) match requests with or without an explicit port (`calibre-mcp.example.com`, `calibre-mcp.example.com:443`).
+> - Bare hostnames/IPs (e.g. `calibre-mcp.local`) and IPv4/IPv6 CIDRs (e.g. `192.168.1.0/24`, `10.43.0.0/16`, `fd00::/8`) match requests with or without an explicit port (`calibre-mcp.local`, `192.168.1.150:8080`, `[fd12::1]:8080`).
 > - `host:port` entries (e.g. `calibre-mcp.example.com:8443`) match only that exact port.
 > - Loopback hosts (`localhost`, `127.0.0.1`, `::1`) remain permitted alongside explicit entries so `kubectl port-forward` keeps working.
 > - Set `MCP_ALLOWED_HOSTS=*` only if you want to disable `Host` allow-list checking completely (not recommended for public deployments).
