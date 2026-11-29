@@ -52,6 +52,24 @@ See [docs/api-coverage.md](docs/api-coverage.md) for the complete upstream API a
 - `cwng_get_book_shelves`, `cwng_add_book_to_shelf`, `cwng_remove_book_from_shelf` — Inspect and manage book membership on shelves.
 - `cwng_list_magic_shelves`, `cwng_get_magic_shelf`, `cwng_get_magic_shelf_schema`, `cwng_create_magic_shelf`, `cwng_update_magic_shelf`, `cwng_delete_magic_shelf` — Smart (magic) shelf browsing, rule schema, and CRUD.
 
+### Calibre-Web-NextGen — Metadata Editing, Formats & E-Reader Delivery (Issue #6)
+- `cwng_get_book_metadata`, `cwng_update_book_metadata` — Inspect and edit book metadata (title, authors, tags, series, publisher, pubdate, languages, rating, comments, identifiers, custom columns, `list_mode`).
+- `cwng_metadata_typeahead`, `cwng_extract_isbn_candidates` — Autocomplete existing metadata values and extract ISBN-13 candidates from stored book files.
+- `cwng_list_metadata_providers`, `cwng_search_external_metadata` — Query enabled external metadata providers (Google Books, OpenLibrary, etc.).
+- `cwng_set_book_cover` — Set a book's cover image from a remote URL or base64-encoded image upload.
+- `cwng_convert_book`, `cwng_delete_book`, `cwng_delete_book_format` — Trigger format conversions and delete books or individual formats.
+- `cwng_send_to_ereader`, `cwng_list_send_recipients`, `cwng_queue_device_delivery` — Send books to Kindle/e-reader email addresses and queue pull deliveries to registered devices.
+- `cwng_rename_tag`, `cwng_delete_tag` — Rename (or merge) and delete tags.
+
+### Calibre-Web-NextGen — Upload/Download, Annotations, Tasks, Stats & Admin (Issue #7)
+- `cwng_upload_book`, `cwng_add_book_format`, `cwng_download_book`, `cwng_export_books` — Upload new books or formats (`content_base64` or local `file_path`), download books safely (`output_path`, bounded inline base64, or metadata/URL), and export catalogs as CSV/JSON.
+- `cwng_list_annotations`, `cwng_export_annotations`, `cwng_create_annotation`, `cwng_update_annotation`, `cwng_delete_annotation`, `cwng_list_annotation_devices` — Manage and export book annotations/highlights (`md`, `csv`, `json`).
+- `cwng_list_custom_columns`, `cwng_get_custom_column_tree`, `cwng_list_custom_column_books` — Browse Calibre custom columns and matching books.
+- `cwng_stop_reading`, `cwng_clear_reading_position`, `cwng_get_reading_sources`, `cwng_get_book_bookmark`, `cwng_set_book_bookmark`, `cwng_my_library_membership`, `cwng_batch_my_library` — Reading position, bookmarks, and personal library management.
+- `cwng_list_shelf_available_books`, `cwng_reorder_shelf`, `cwng_add_series_to_shelf`, `cwng_set_magic_shelf_kobo_sync`, `cwng_set_magic_shelf_visibility`, `cwng_duplicate_magic_shelf`, `cwng_preview_magic_shelf` — Extended shelf and magic shelf operations.
+- `cwng_list_tasks`, `cwng_cancel_task`, `cwng_get_library_stats`, `cwng_list_duplicates`, `cwng_trigger_duplicate_scan`, `cwng_list_notices`, `cwng_dismiss_notice`, `cwng_list_scheduled_jobs`, `cwng_export_cwa_stats_csv` — Background tasks, library stats, duplicates, notices, and CWA jobs/CSV exports.
+- `cwng_get_current_user`, `cwng_get_auth_config`, `cwng_get_account`, `cwng_update_account`, `cwng_manage_kobo_sync_token`, `cwng_koreader_devices`, `cwng_device_sleep_screen`, `cwng_admin_list_users`, `cwng_admin_request` — User/account management, Kobo/KOReader device sync, and scoped `/api/v1/admin/*` endpoints.
+
 ### Shelfmark — Search, Download Queue, History, Requests & Settings (Issue #8)
 Requires `SHELFMARK_URL` (and optionally `SHELFMARK_API_KEY` or `SHELFMARK_USERNAME`/`SHELFMARK_PASSWORD`).
 
