@@ -52,6 +52,17 @@ See [docs/api-coverage.md](docs/api-coverage.md) for the complete upstream API a
 - `cwng_get_book_shelves`, `cwng_add_book_to_shelf`, `cwng_remove_book_from_shelf` — Inspect and manage book membership on shelves.
 - `cwng_list_magic_shelves`, `cwng_get_magic_shelf`, `cwng_get_magic_shelf_schema`, `cwng_create_magic_shelf`, `cwng_update_magic_shelf`, `cwng_delete_magic_shelf` — Smart (magic) shelf browsing, rule schema, and CRUD.
 
+### Shelfmark — Search, Download Queue, History, Requests & Settings (Issue #8)
+Requires `SHELFMARK_URL` (and optionally `SHELFMARK_API_KEY` or `SHELFMARK_USERNAME`/`SHELFMARK_PASSWORD`).
+
+- **Health & Stats**: `shelfmark_health`, `shelfmark_get_stats`
+- **Metadata Search (Step 1)**: `shelfmark_list_metadata_providers`, `shelfmark_get_metadata_config`, `shelfmark_get_metadata_field_options`, `shelfmark_search_books`, `shelfmark_get_book_metadata`
+- **Release Search & Download Initiation (Step 2)**: `shelfmark_list_release_sources`, `shelfmark_get_release_record`, `shelfmark_search_releases`, `shelfmark_inspect_release`, `shelfmark_queue_download`
+- **Queue, Active Downloads & Local Download**: `shelfmark_get_status`, `shelfmark_list_active_downloads`, `shelfmark_get_queue_order`, `shelfmark_set_queue_priority`, `shelfmark_reorder_queue`, `shelfmark_cancel_download`, `shelfmark_retry_download`, `shelfmark_local_download`
+- **Activity & History**: `shelfmark_get_activity`, `shelfmark_get_history`, `shelfmark_clear_history`, `shelfmark_dismiss_activity`
+- **Requests & Approval Workflow**: `shelfmark_get_request_policy`, `shelfmark_list_requests`, `shelfmark_create_request`, `shelfmark_manage_request`
+- **Admin Settings**: `shelfmark_get_settings`, `shelfmark_update_settings`
+
 ## Configuration
 
 All flags can be passed via CLI arguments or environment variables:

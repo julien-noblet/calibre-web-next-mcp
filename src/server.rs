@@ -97,8 +97,15 @@ impl CalibreMcpServer {
             shelfmark,
             tool_router: Self::tool_router()
                 + Self::cwng_catalog_router()
-                + Self::cwng_organization_router(),
+                + Self::cwng_organization_router()
+                + Self::shelfmark_tool_router(),
         }
+    }
+
+    /// Returns metadata and JSON schemas for all registered MCP tools.
+    #[must_use]
+    pub fn list_tools(&self) -> Vec<rmcp::model::Tool> {
+        self.tool_router.list_all()
     }
 
     /// Returns the configured Calibre-Web-NextGen client, or a clear [`ClientError::NotConfigured`].

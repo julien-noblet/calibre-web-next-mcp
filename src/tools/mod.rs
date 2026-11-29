@@ -1,5 +1,6 @@
 pub mod cwng_catalog;
 pub mod cwng_organization;
+pub mod shelfmark;
 
 use rmcp::model::{CallToolResult, ContentBlock};
 use serde_json::Value;
